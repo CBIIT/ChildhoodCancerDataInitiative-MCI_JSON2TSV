@@ -180,14 +180,14 @@ def full_form_convert(flatten_dict: dict):
         flatten_dict (dict): IGM nested JSON that has been flattened to un-nested JSON
 
     Returns:
-        pd.DataFrame: The flattened JSON converted to pd.DataFrame
+        pd.DataFrame: Object-typed values without pandas numeric inference
     """
 
     try:
-        return pd.DataFrame([flatten_dict])
+        return pd.DataFrame([flatten_dict], dtype=object)
     except Exception as e:
         logger.error(f"Error converting flattened JSON to pd.DataFrame: {e}")
-        return pd.DataFrame()
+        return pd.DataFrame(dtype=object)
 
 
 def process_amendments(notes: list):
@@ -234,7 +234,7 @@ def igm_to_tsv(
         int: The count of JSON files unsuccessfully processed
     """
 
-    valid = ["igm.tumor_normal", "igm.archer_fusion", "igm.methylation"]
+    valid = ["igm.tumor_normal", "igm.archer_fusion", "igm.methylation", "igm.rna_fusion"]
 
     if assay_type not in valid:
         raise ValueError(f"assay_type {assay_type} is not one of {valid}.")
@@ -276,6 +276,10 @@ def igm_to_tsv(
             "single_tier_one_or_two_result",
             "single_tier_three_result",
         ]
+    elif assay_type == "igm.rna_fusion":
+        results_types = [
+            "rna_seq_result",
+        ]
     elif assay_type == "igm.tumor_normal":
         results_types = [
             "germline_cnv_results",
@@ -285,7 +289,10 @@ def igm_to_tsv(
             "pertinent_negatives_results",
         ]
     elif assay_type == "igm.methylation":
-        results_types = ["final_diagnosis"]
+        results_types = [
+            "final_diagnosis",
+            "results"
+        ]
 
     op_dict = defaultdict(list)
 
@@ -305,7 +312,14 @@ def igm_to_tsv(
             )
     for result_type in op_dict.keys():
         concat_variant_result_df = pd.concat(op_dict[result_type])
-        concat_variant_result_df = concat_variant_result_df.map(fix_encoding_issues)
+        concat_variant_result_df = pd.DataFrame(
+            {
+                col: [fix_encoding_issues(value) for value in concat_variant_result_df[col]]
+                for col in concat_variant_result_df.columns
+            },
+            index=concat_variant_result_df.index,
+            dtype=object,
+        )
 
         concat_variant_result_df["amendments"] = concat_variant_result_df[
             "amendments"
@@ -316,6 +330,7 @@ def igm_to_tsv(
             if (
                 "disease_associated_gene_content" in col
                 or "pertinent_negatives_results" in col
+                or "associated_disease_gene_content" in col
             ):
                 concat_variant_result_df[col] = concat_variant_result_df[col].apply(
                     rem_single_quotes
@@ -334,7 +349,14 @@ def igm_to_tsv(
         concatenated_df = pd.concat(df_list, ignore_index=True)
 
         # fix encoding issues
-        concatenated_df = concatenated_df.map(fix_encoding_issues)
+        concatenated_df = pd.DataFrame(
+            {
+                col: [fix_encoding_issues(value) for value in concatenated_df[col]]
+                for col in concatenated_df.columns
+            },
+            index=concatenated_df.index,
+            dtype=object,
+        )
 
         # order non CORE fields alphanumerically after CORE_FIELDS
         non_core_cols = [
@@ -345,7 +367,7 @@ def igm_to_tsv(
 
         # for cols with 'disease_associated_gene_content' in name, remove single quotes from list str representation
         for col in concatenated_df.columns:
-            if "disease_associated_gene_content" in col:
+            if "disease_associated_gene_content" in col or "associated_disease_gene_content" in col:
                 concatenated_df[col] = concatenated_df[col].apply(rem_single_quotes)
 
         concatenated_df.to_csv(
@@ -365,12 +387,14 @@ def igm_to_tsv(
 def igm_results_variants_parsing(
     form: dict, form_name: str, assay_type: str, results_types: list
 ):
-    """Results section specific parsing (long format)
+    """Results section specific parsing (long format).
+
+    Methylation classifier score lists produce one flattened row per dictionary.
 
     Args:
         form (dict): JSON form loaded in
         form_name (str): File name of form data is sourced from
-        assay_type (str): Molecular assay type of IGM JSONs (i.e. Archer Fusion, WXS or methylation)
+        assay_type (str): Molecular assay type of IGM JSONs (i.e. RNA Fusion, Archer Fusion, WXS or methylation)
         results_types (list): Potential results sections that may appear in form to parse
 
     Raises:
@@ -381,7 +405,7 @@ def igm_results_variants_parsing(
     """
 
     # valid types check
-    valid = ["igm.tumor_normal", "igm.archer_fusion", "igm.methylation"]
+    valid = ["igm.tumor_normal", "igm.archer_fusion", "igm.methylation", "igm.rna_fusion"]
 
     if assay_type not in valid:
         raise ValueError(f"assay_type {assay_type} is not one of {valid}.")
@@ -396,7 +420,13 @@ def igm_results_variants_parsing(
         return dict(zip(header, fields))
 
     # concatenate all final_diagnosis fields together into one string
-    final_diagnosis_concat = ";".join([null_n_strip(i) for i in form.get("final_diagnosis", [])])
+        # concatenate all final_diagnosis fields together into one string
+    final_diagnosis = form.get("final_diagnosis", [])
+    final_diagnosis_concat = (
+        ";".join(null_n_strip(i) for i in final_diagnosis)
+        if isinstance(final_diagnosis, list)
+        else ""
+    )
 
     # init list of genes found with alteration
     found_genes = []
@@ -407,14 +437,30 @@ def igm_results_variants_parsing(
         output = []  # init list of dicts to make df of form specific results
         if results_type in form.keys():
             if assay_type == "igm.methylation":
-                if len(form[results_type]) > 0:
+                results = form[results_type]
+                if not results or (
+                    results_type == "final_diagnosis" and isinstance(results, list)
+                ):
                     output.append(
                         writer(
-                            core_header + list(form[results_type].keys()),
-                            core_fields
-                            + [null_n_strip(i) for i in form[results_type].values()],
+                            core_header + ["final_diagnosis"],
+                            core_fields + [final_diagnosis_concat],
                         )
                     )
+                else:
+                    records = results if isinstance(results, list) else [results]
+                    for result in records:
+                        if not isinstance(result, dict):
+                            raise ValueError(
+                                f"Methylation {results_type} entries must be dictionaries."
+                            )
+                        flatten_temp = flatten_igm(result)
+                        output.append(
+                            writer(
+                                core_header + list(flatten_temp.keys()),
+                                core_fields + list(flatten_temp.values()),
+                            )
+                        )
 
             else:  # archer fusion and wxs
                 if (
@@ -427,9 +473,16 @@ def igm_results_variants_parsing(
                             "germline_cnv_results",
                         ]:
                             flatten_temp = flatten_igm(result)
-                            genes = flatten_temp["disease_associated_gene_content"]
+                            try:
+                                genes = flatten_temp["disease_associated_gene_content"]
+                                flatten_temp.pop("disease_associated_gene_content")
+                            except KeyError:
+                                try:
+                                    genes = flatten_temp["associated_disease_gene_content"]
+                                    flatten_temp.pop("associated_disease_gene_content")
+                                except KeyError:
+                                    genes = []
                             found_genes.extend(genes)
-                            flatten_temp.pop("disease_associated_gene_content")
                             output.append(
                                 writer(
                                     core_header
@@ -483,6 +536,6 @@ def igm_results_variants_parsing(
             # if never found results section, append df indicating no data for file
             output.append(writer(core_header + ['final_diagnosis'], core_fields + [final_diagnosis_concat]))
 
-        all_output[results_type] = pd.DataFrame(output)
+        all_output[results_type] = pd.DataFrame(output, dtype=object)
 
     return all_output

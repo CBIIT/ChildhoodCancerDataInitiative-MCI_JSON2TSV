@@ -152,9 +152,6 @@ def save_to_workbook(workbook_name: str, df: pd.DataFrame, sheet_name: str, mode
         logging.warning(f"Sheet '{sheet_name}' not saved because DataFrame is empty.")
         return
 
-    # replace instances of a cell only containing 'Not Reported' with ''
-    df = df.replace({"^Not Reported$": ""}, regex=True)
-
     if mode == "a":
         with pd.ExcelWriter(
             workbook_name, engine="openpyxl", mode=mode, if_sheet_exists="replace"

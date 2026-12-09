@@ -337,6 +337,11 @@ def igm_to_tsv(
                 )
 
         concat_variant_result_df_file_name = f"{directory_path}/IGM_{assay_type.replace('igm.', '')}_{result_type}_variant_data_{timestamp}.tsv"
+
+        # for cols that have empty cells, replace with "Not Reported"
+        concat_variant_result_df = concat_variant_result_df.fillna("Not Reported")
+        concat_variant_result_df = concat_variant_result_df.replace("", "Not Reported")
+        
         concat_variant_result_df.to_csv(
             concat_variant_result_df_file_name,
             sep="\t",
@@ -370,6 +375,10 @@ def igm_to_tsv(
             if "disease_associated_gene_content" in col or "associated_disease_gene_content" in col:
                 concatenated_df[col] = concatenated_df[col].apply(rem_single_quotes)
 
+        # for cols that have empty cells, replace with "Not Reported"
+        concatenated_df = concatenated_df.fillna("Not Reported")
+        concatenated_df = concatenated_df.replace("", "Not Reported")
+
         concatenated_df.to_csv(
             f"{igm_op}/IGM_{assay_type.replace('igm.', '')}_JSON_table_conversion_{timestamp}.tsv",
             sep="\t",
@@ -380,7 +389,7 @@ def igm_to_tsv(
         logger.error(
             f" No valid IGM JSON files found and/or failed to open for assay_type {assay_type}."
         )
-        # sys.exit("\n\t>>> Process Exited: No valid JSON files found.")
+
         return "", success_count, error_count
 
 

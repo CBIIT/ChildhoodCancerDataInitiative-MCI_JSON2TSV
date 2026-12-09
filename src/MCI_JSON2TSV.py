@@ -54,6 +54,8 @@ def distinguisher(f_path: str, logger):
         elif "report_type" in str(f_begin):
             if "archer_fusion" in str(f_begin):
                 return "igm.archer_fusion"
+            elif "rna_fusion" in str(f_begin):
+                return "igm.rna_fusion"
             elif "tumor_normal" in str(f_begin):
                 return "igm.tumor_normal"
             elif "methylation" in str(f_begin):
@@ -85,6 +87,7 @@ def distinguish(dir_path: str, logger):
             "cog",
             "igm.tumor_normal",
             "igm.archer_fusion",
+            "igm.rna_fusion",
             "igm.methylation",
             "other",
             "error",
@@ -164,6 +167,7 @@ def json2tsv(json_dir_path, output_path):
                     "cog",
                     "igm.methylation",
                     "igm.archer_fusion",
+                    "igm.rna_fusion",
                     "igm.tumor_normal",
                 ]
             ]
@@ -204,6 +208,7 @@ def json2tsv(json_dir_path, output_path):
             json_sorted["igm.archer_fusion"]
             + json_sorted["igm.tumor_normal"]
             + json_sorted["igm.methylation"]
+            + json_sorted["igm.rna_fusion"]
         )
         > 0
     ):
@@ -217,7 +222,7 @@ def json2tsv(json_dir_path, output_path):
             os.mkdir(igm_op)
 
         # for each assay type, flatten JSON files and concatenate
-        for assay_type in ["igm.tumor_normal", "igm.archer_fusion", "igm.methylation"]:
+        for assay_type in ["igm.tumor_normal", "igm.archer_fusion", "igm.methylation", "igm.rna_fusion"]:
             if len(json_sorted[assay_type]) > 0:
                 parsed_results_dict, temp_success_count, temp_error_count = igm_to_tsv(
                     json_dir_path, json_sorted[assay_type], assay_type, igm_op, get_time

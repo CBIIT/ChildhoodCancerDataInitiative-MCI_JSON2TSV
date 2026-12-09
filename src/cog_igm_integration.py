@@ -103,6 +103,35 @@ def collapse_rows_to_wide(df, groupby_cols, agg_cols, delimiter=";"):
     return result
 
 
+def merge_igm_dataframes(left: pd.DataFrame, right: pd.DataFrame) -> pd.DataFrame:
+    """Outer merge IGM DataFrames on Subject ID, filling blank shared columns from right.
+
+    Args:
+        left (pd.DataFrame): Previously merged IGM data
+        right (pd.DataFrame): IGM data to merge in
+
+    Returns:
+        pd.DataFrame: Merged DataFrame
+    """
+
+    shared_cols = [
+        col for col in right.columns if col in left.columns and col != "Subject ID"
+    ]
+    suffix = "__incoming"
+    merged = pd.merge(left, right, on="Subject ID", how="outer", suffixes=("", suffix))
+
+    for col in shared_cols:
+        incoming = f"{col}{suffix}"
+        existing = merged[col]
+        is_blank = existing.isna() | existing.astype(str).str.strip().isin(
+            ["", "Not Reported"]
+        )
+        merged[col] = existing.where(~is_blank, merged[incoming])
+        merged = merged.drop(columns=incoming)
+
+    return merged
+
+
 def save_to_workbook(workbook_name: str, df: pd.DataFrame, sheet_name: str, mode: str, reorder=None):
     """Save DataFrame to Excel workbook.
 
@@ -122,9 +151,6 @@ def save_to_workbook(workbook_name: str, df: pd.DataFrame, sheet_name: str, mode
     if df.empty:
         logging.warning(f"Sheet '{sheet_name}' not saved because DataFrame is empty.")
         return
-
-    # replace instances of a cell only containing 'Not Reported' with ''
-    df = df.replace({"^Not Reported$": ""}, regex=True)
 
     if mode == "a":
         with pd.ExcelWriter(
@@ -474,8 +500,10 @@ def cog_igm_integrate(
             "germline_results": "IGM TmrNmrl Germline Variants",
             "somatic_cnv_results": "IGM TmrNmrl Soma CNV Variants",
             "somatic_results": "IGM TmrNmrl Somatic Variants",
-            "final_diagnosis": "IGM Methylation Classifier",
+            "final_diagnosis": "IGM Methyl Classifier",
+            "results": "IGM Methyl Classifier Scores",
             "pertinent_negatives_results": "IGM Pertinent Negatives Results",
+            "rna_seq_result": "IGM RNASeq Fusion Events"
         }
 
         # merge igm dataframes iteratively together
@@ -511,16 +539,8 @@ def cog_igm_integrate(
                 # save individual data to workbook
                 save_to_workbook(workbook_name, df[1], sheet_names[df[0]], "a")
 
-                # if cols already exist in merged_df, drop them
-                shared_cols = set(igm_merged_df.columns).intersection(df[1].columns) - {
-                    "Subject ID"
-                }
-                df[1] = df[1].drop(columns=shared_cols, errors="ignore")
-
-                # merge to merged_df
-                igm_merged_df = pd.merge(
-                    igm_merged_df, df[1], on="Subject ID", how="outer"
-                )
+                # merge to merged_df; shared cols keep existing values, filling blanks
+                igm_merged_df = merge_igm_dataframes(igm_merged_df, df[1])
 
             # drop duplicates if any in merged_df
             igm_merged_df = igm_merged_df.drop_duplicates()
